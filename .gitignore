@@ -31,3 +31,5 @@ resources/ctx/pending/
 discord_bot/.env
 discord_bot/.venv/
 discord_bot/__pycache__/
+discord_bot/features/__pycache__/
+discord_bot/bot_data.db*

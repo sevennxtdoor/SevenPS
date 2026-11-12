@@ -24,6 +24,48 @@ ROLE_OWNER=
 JOIN_INFO=
 LOGO_URL=
 
+# ---------- Discord server features ----------
+# These need two switches in Developer Portal > your application > Bot > Privileged Gateway Intents:
+# Server Members Intent and Message Content Intent. The bot won't start without them.
+# Bot permissions to give its role: Kick Members, Ban Members, Moderate Members, Manage Messages, Manage Roles, Manage Channels, View Audit Log.
+
+# Moderation actions, deleted/edited messages and joins/leaves are logged here. Make it a staff-only channel.
+CHANNEL_LOG=
+
+# Welcome and goodbye messages. Empty = off.
+CHANNEL_WELCOME=
+# Optional custom text, one line (\n = new line). {user} = ping them, {name} = their name, {server}, {count} = member count.
+WELCOME_TEXT=
+# Same placeholders ({user} shows the name here, a member who left can't be pinged). Write off to turn goodbyes off.
+GOODBYE_TEXT=
+
+# Role IDs given to everyone who joins, comma separated. The bot's role must be above them.
+AUTOROLE=
+# Role IDs people may pick themselves with the buttons of /rolepanel, comma separated (max 25).
+SELF_ROLES=
+
+# Chat levels: 15-25 XP per message, once a minute per member.
+# Level-up messages go here (empty = the channel they chatted in).
+CHANNEL_LEVELS=
+# Optional text: {user} = ping them, {name}, {level}. Write off for no level-up messages.
+LEVEL_UP_TEXT=
+# Roles for reaching a level, level:roleID comma separated, e.g. 5:111111,10:222222. The bot's role must be above them.
+LEVEL_ROLES=
+# Channel IDs where chatting gives no XP (bot commands, spam), comma separated.
+NO_XP_CHANNELS=
+
+# Tickets (/ticketpanel). Needs Manage Channels. Transcripts go to CHANNEL_LOG.
+# Category ID the ticket channels are made in (right click the category > Copy Category ID). Empty = no category.
+TICKET_CATEGORY=
+# Role IDs that see and answer every ticket (they get pinged on a new one), comma separated.
+TICKET_STAFF_ROLES=
+# Optional first message in a new ticket, one line (\n = new line).
+TICKET_TEXT=
+
+# The bot's About Me (optional, max 400 characters, one line: write \n for a new line). Empty = the default text in bot.py.
+# The bot sets it itself each time it starts.
+BOT_ABOUT=
+
 # The bot's own MariaDB account (see setup_db_user.sql), NOT the server's account
 DB_HOST=127.0.0.1
 DB_PORT=3306

@@ -20,6 +20,9 @@ import pymysql
 from discord import app_commands
 from discord.ext import tasks
 
+from features import giveaway, levels, moderation, tickets, welcome
+from features.common import Ctx
+
 HERE = Path(__file__).resolve().parent
 RANKS_FILE = HERE.parent / "resources" / "ranks.txt"
 
@@ -31,6 +34,12 @@ GUILD_RANKS = ["Member", "Elder", "Co-Leader", "Leader"]  # tools/guild.cpp RANK
 LINK_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # no 0/O or 1/I to mix up
 LINK_CODE_SECONDS = 600
 LIST_MAX = 25               # names shown in a list before "...and N more"
+ABOUT_MAX = 400             # Discord's limit for an application description (the bot's About Me)
+DEFAULT_ABOUT = (
+    "Official bot of SevenPS, a Growtopia private server.\n"
+    "Live server status, leaderboards, player and world lookups, and account linking.\n"
+    "Type /help to see every command."
+)
 
 # same boards as the in-game /top (tools/cps.cpp). columns are fixed here, never taken from the user
 BOARDS = {
@@ -63,6 +72,12 @@ ENV = {**load_env(HERE / ".env"), **{k: v for k, v in os.environ.items() if k.st
 def env_id(key: str) -> int | None:
     value = ENV.get(key, "")
     return int(value) if value.isdigit() else None
+
+
+def about_text() -> str:
+    """the bot's About Me: BOT_ABOUT from .env (\\n = new line), or the default"""
+    text = ENV.get("BOT_ABOUT", "").replace("\\n", "\n").strip() or DEFAULT_ABOUT
+    return text[:ABOUT_MAX]
 
 
 # ---------- text ----------
@@ -213,6 +228,9 @@ def wanted_roles(role, banned) -> set[int]:
 
 intents = discord.Intents.none()
 intents.guilds = True
+intents.members = True          # @note privileged: welcome, autorole, join/leave log (Developer Portal > Bot > Server Members Intent)
+intents.guild_messages = True
+intents.message_content = True  # @note privileged: deleted/edited message log (Developer Portal > Bot > Message Content Intent)
 client = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
 tree = app_commands.CommandTree(client)
 GUILD = discord.Object(id=env_id("GUILD_ID")) if env_id("GUILD_ID") else None
@@ -499,14 +517,86 @@ async def sync_roles():
             await apply_roles(discord_id, roles)
 
 
+def command_lines(commands: list) -> str:
+    return "\n".join(f"**/{c.name}** - {c.description}" for c in sorted(commands, key=lambda c: c.name))[:1024]
+
+
+def help_embed(commands: list, staff: list = ()) -> discord.Embed:
+    """every slash command with its description (staff ones apart), plus how to link and join"""
+    embed = discord.Embed(title="📖 SevenPS bot help", description="Commands you can use here:", color=0x3498DB)
+    embed.add_field(name="Commands", value=command_lines(commands) or "None", inline=False)
+    if staff:
+        embed.add_field(name="Staff commands", value=command_lines(staff), inline=False)
+    embed.add_field(name="Linking your account", value=(
+        "1. Use **/link** here to get a 6-character code.\n"
+        "2. In game, type **`/link CODE`** within 10 minutes.\n"
+        "Linked players get their roles in this Discord automatically. **/unlink** removes the link."), inline=False)
+    join_info = ENV.get("JOIN_INFO", "").replace("\\n", "\n").strip()
+    if join_info:
+        embed.add_field(name="How to join", value=join_info[:1024], inline=False)
+    logo = ENV.get("LOGO_URL", "")
+    if logo.startswith("https://"):
+        embed.set_thumbnail(url=logo)
+    return embed
+
+
+@tree.command(name="help", description="What this bot can do and how to link your account")
+async def help_command(interaction: discord.Interaction):
+    # @note staff commands (the ones with a default permission) only for people who have that permission here
+    perms = interaction.permissions
+    everyone = [c for c in tree.get_commands() if c.default_permissions is None]
+    staff = [c for c in tree.get_commands() if c.default_permissions is not None and c.default_permissions <= perms]
+    await interaction.response.send_message(embed=help_embed(everyone, staff), ephemeral=True)
+
+
+async def set_about() -> None:
+    """keeps the bot's About Me in line with about_text(); only calls Discord when it changed"""
+    try:
+        info = await client.application_info()
+        if (info.description or "") != about_text():
+            await info.edit(description=about_text())
+            print("[bot] About Me updated")
+    except discord.HTTPException as e:
+        print(f"[bot] couldn't set About Me: {e}")
+
+
 @tree.error
 async def on_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
     print(f"[command] {error}")
-    text = "Couldn't reach the SevenPS database, try again later." if isinstance(getattr(error, "original", None), pymysql.MySQLError) else "Something went wrong."
+    original = getattr(error, "original", None)
+    if isinstance(original, pymysql.MySQLError):
+        text = "Couldn't reach the SevenPS database, try again later."
+    elif isinstance(original, discord.Forbidden):
+        text = "I'm missing a permission for that: check my role's permissions and that my role is above theirs."
+    else:
+        text = "Something went wrong."
     if interaction.response.is_done():
         await interaction.followup.send(text, ephemeral=True)
     else:
         await interaction.response.send_message(text, ephemeral=True)
+
+
+# ---------- features (features/) ----------
+
+ctx = Ctx(client, tree, ENV, plain)
+for feature in (moderation, welcome, levels, tickets, giveaway):
+    feature.setup(ctx)
+
+
+def dispatcher(event: str, handlers: list):
+    """one client event running every feature's handler for it; one failing doesn't stop the others"""
+    async def run(*args):
+        for handler in handlers:
+            try:
+                await handler(*args)
+            except Exception as e:  # noqa: BLE001 - keep the bot up, log it
+                print(f"[{event}] {handler.__module__}: {e!r}")
+    run.__name__ = event
+    return run
+
+
+for event_name, event_handlers in ctx.listeners.items():
+    client.event(dispatcher(event_name, event_handlers))
 
 
 @client.event
@@ -519,6 +609,9 @@ async def on_ready():
     for loop in (update_status, send_outbox, sync_roles):
         if not loop.is_running():
             loop.start()
+    for start in ctx.ready:
+        await start()
+    await set_about()
     print(f"[bot] logged in as {client.user}")
 
 
@@ -526,7 +619,10 @@ def main():
     token = ENV.get("DISCORD_TOKEN", "")
     if not token:
         raise SystemExit("No DISCORD_TOKEN: copy env-template.txt to .env and fill it in.")
-    client.run(token)
+    try:
+        client.run(token)
+    except discord.PrivilegedIntentsRequired:
+        raise SystemExit("Turn on Server Members Intent and Message Content Intent: Developer Portal > your application > Bot > Privileged Gateway Intents.")
 
 
 if __name__ == "__main__":
